@@ -45,21 +45,36 @@ const JCT = BILI_JCT || (COOKIE_STR.match(/bili_jct=([^;]+)/) || [])[1] || '';
 
 // Cookie 字段诊断（仅显示是否配置，不泄露值）
 function diagnoseCookie() {
+  if (BILI_COOKIE) {
+    log(`🔑 使用完整 BILI_COOKIE（长度: ${BILI_COOKIE.length} 字符）`);
+    // 检查完整 Cookie 中是否包含关键字段
+    const hasSessdata = /SESSDATA=/.test(BILI_COOKIE);
+    const hasJct = /bili_jct=/.test(BILI_COOKIE);
+    if (!hasSessdata) {
+      log('⚠️  Cookie 诊断 → BILI_COOKIE 中缺少 SESSDATA 字段');
+    }
+    if (!hasJct) {
+      log('⚠️  Cookie 诊断 → BILI_COOKIE 中缺少 bili_jct 字段（投币/分享功能需要）');
+    }
+    return;
+  }
+  
+  // 使用分字段模式
   const fields = {
-    SESSDATA: SESSDATA || (BILI_COOKIE && /SESSDATA=/.test(BILI_COOKIE)),
-    bili_jct: BILI_JCT || (BILI_COOKIE && /bili_jct=/.test(BILI_COOKIE)),
-    DedeUserID: DEDEUSERID || (BILI_COOKIE && /DedeUserID=/.test(BILI_COOKIE)),
-    buvid3: BUVID3 || (BILI_COOKIE && /buvid3=/.test(BILI_COOKIE)),
-    buvid4: BUVID4 || (BILI_COOKIE && /buvid4=/.test(BILI_COOKIE)),
-    b_nut: B_NUT || (BILI_COOKIE && /b_nut=/.test(BILI_COOKIE)),
-    _uuid: BILI_UUID || (BILI_COOKIE && /_uuid=/.test(BILI_COOKIE)),
-    feeds_live: FEEDLIVE || (BILI_COOKIE && /feeds-live=/.test(BILI_COOKIE)),
+    SESSDATA: SESSDATA,
+    bili_jct: BILI_JCT,
+    DedeUserID: DEDEUSERID,
+    buvid3: BUVID3,
+    buvid4: BUVID4,
+    b_nut: B_NUT,
+    _uuid: BILI_UUID,
+    feeds_live: FEEDLIVE,
   };
   const present = Object.entries(fields).filter(([,v]) => v).map(([k]) => k);
   const missing = Object.entries(fields).filter(([,v]) => !v).map(([k]) => k);
   log(`🔑 Cookie 诊断 → 已配置 [${present.join(', ')}]`);
   if (missing.length > 0) {
-    log(`⚠️  Cookie 诊断 → 未配置 [${missing.join(', ')}]（缺失 buvid3/buvid4/b_nut/_uuid 可能导致 -403 风控拦截）`);
+    log(`⚠️  Cookie 诊断 → 未配置 [${missing.join(', ')}]（建议使用完整 BILI_COOKIE 避免风控）`);
   }
 }
 
@@ -115,8 +130,21 @@ async function getVideoInfo(bvid) {
     if (res.data.code === 0) {
       return res.data.data;
     }
+    // 增强错误日志：显示具体 API 返回的错误码和消息
+    log(`⚠️  获取视频信息 API 返回错误: ${bvid} → code=${res.data.code}, message=${res.data.message || '未知'}`);
     return null;
   } catch (e) {
+    // 增强错误日志：显示网络错误详情
+    if (e.response) {
+      // 服务器返回了错误状态码
+      log(`⚠️  获取视频信息 HTTP 错误: ${bvid} → status=${e.response.status}, data=${JSON.stringify(e.response.data)}`);
+    } else if (e.request) {
+      // 请求发送但无响应
+      log(`⚠️  获取视频信息网络错误: ${bvid} → 无响应 (${e.message})`);
+    } else {
+      // 其他错误
+      log(`⚠️  获取视频信息异常: ${bvid} → ${e.message}`);
+    }
     return null;
   }
 }
@@ -130,7 +158,14 @@ async function getRecommendVideos() {
     if (res.data.code === 0) {
       return res.data.data.list.map(item => item.bvid);
     }
-  } catch (e) {}
+    log(`⚠️  获取热门视频 API 返回错误: code=${res.data.code}, message=${res.data.message || '未知'}`);
+  } catch (e) {
+    if (e.response) {
+      log(`⚠️  获取热门视频 HTTP 错误: status=${e.response.status}`);
+    } else {
+      log(`⚠️  获取热门视频网络错误: ${e.message}`);
+    }
+  }
 
   // 备用：获取热门视频
   try {
@@ -138,7 +173,14 @@ async function getRecommendVideos() {
     if (res.data.code === 0) {
       return res.data.data.list.slice(0, 20).map(item => item.bvid);
     }
-  } catch (e) {}
+    log(`⚠️  获取排行榜 API 返回错误: code=${res.data.code}, message=${res.data.message || '未知'}`);
+  } catch (e) {
+    if (e.response) {
+      log(`⚠️  获取排行榜 HTTP 错误: status=${e.response.status}`);
+    } else {
+      log(`⚠️  获取排行榜网络错误: ${e.message}`);
+    }
+  }
 
   return [];
 }
@@ -451,8 +493,9 @@ async function main() {
   // Cookie 诊断
   diagnoseCookie();
 
-  if (!SESSDATA && !BILI_COOKIE) {
-    log('❌ 未配置 SESSDATA 或 BILI_COOKIE，请设置 GitHub Secrets');
+  if (!BILI_COOKIE && !SESSDATA) {
+    log('❌ 未配置 BILI_COOKIE 或 SESSDATA，请设置 GitHub Secrets');
+    log('💡 推荐使用 BILI_COOKIE（完整 Cookie 字符串），可避免风控问题');
     process.exit(1);
   }
 
