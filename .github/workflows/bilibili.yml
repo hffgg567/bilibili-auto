@@ -35,8 +35,14 @@ jobs:
 
       - name: Run Bilibili Daily Task
         env:
+          BILI_COOKIE: ${{ secrets.BILI_COOKIE }}
           SESSDATA: ${{ secrets.SESSDATA }}
           BILI_JCT: ${{ secrets.BILI_JCT }}
+          BUVID3: ${{ secrets.BUVID3 }}
+          BUVID4: ${{ secrets.BUVID4 }}
+          B_NUT: ${{ secrets.B_NUT }}
+          BILI_UUID: ${{ secrets.BILI_UUID }}
+          FEEDLIVE: ${{ secrets.FEEDLIVE }}
           DEDEUSERID: ${{ secrets.DEDEUSERID }}
           DEDENAME: ${{ secrets.DEDENAME }}
           COIN_NUM: ${{ secrets.COIN_NUM }}
