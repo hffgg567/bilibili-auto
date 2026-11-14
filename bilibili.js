@@ -367,18 +367,46 @@ async function shareVideo() {
 }
 
 /**
- * 投币
+ * 获取默认收藏夹 ID（用于三连中的"收藏"）
+ */
+async function getFavFolderId() {
+  try {
+    const res = await api.get('https://api.bilibili.com/x/v3/fav/folder/created/list-all');
+    if (res.data.code === 0 && res.data.data && res.data.data.list && res.data.data.list.length > 0) {
+      return res.data.data.list[0].id;
+    }
+    log(`⚠️ 获取收藏夹失败: code=${res.data.code}, message=${res.data.message || '未知'}`);
+  } catch (e) {
+    log(`⚠️ 获取收藏夹异常: ${e.message}`);
+  }
+  return null;
+}
+
+/**
+ * 三连：对一个视频执行 点赞 + 投币(1个) + 收藏
  */
 async function coinAdd() {
   if (COIN_NUM <= 0) {
-    log('⏭️ 投币: 未启用 (COIN_NUM=0)');
+    log('⏭️ 投币(三连): 未启用 (COIN_NUM=0)');
     return;
   }
 
+  // 获取默认收藏夹（用于三连的"收藏"部分，需要 bili_jct）
+  let favFolderId = null;
+  if (JCT) {
+    favFolderId = await getFavFolderId();
+    if (!favFolderId) {
+      log('⚠️ 三连-收藏跳过：未获取到收藏夹（投币+点赞不受影响）');
+    }
+  } else {
+    log('⚠️ 三连-收藏跳过：缺少 bili_jct，无法收藏（投币+点赞不受影响）');
+  }
+
   try {
-    // 获取推荐视频作为投币目标
+    // 获取推荐视频作为三连目标
     const recommends = await getRecommendVideos();
-    let coinCount = 0;
+    let coinCount = 0;   // 实际投币成功数
+    let tripleCount = 0; // 三连（含收藏）成功数
 
     for (const bvid of recommends) {
       if (coinCount >= COIN_NUM) break;
@@ -386,6 +414,7 @@ async function coinAdd() {
       const video = await getVideoInfo(bvid);
       if (!video) continue;
 
+      // 1) 投币 + 点赞（coin/add 的 select_like=1 会同时点赞）
       const res = await api.post('https://api.bilibili.com/x/web-interface/coin/add', new URLSearchParams({
         aid: String(video.aid),
         multiply: '1',
@@ -405,17 +434,53 @@ async function coinAdd() {
 
       if (res.data.code === 0) {
         coinCount++;
-        log(`✅ 投币成功: ${video.title}`);
+        log(`✅ 投币+点赞成功: ${video.title}`);
+      } else if (res.data.code === -111) {
+        log(`❌ 投币失败(需 bili_jct): [${res.data.code}] ${res.data.message}`);
       } else {
         log(`❌ 投币失败: [${res.data.code}] ${res.data.message}`);
+      }
+
+      // 2) 收藏（三连的第三部分，需收藏夹 ID 与 bili_jct）
+      if (favFolderId) {
+        try {
+          const favRes = await api.post('https://api.bilibili.com/x/v3/fav/resource/deal', new URLSearchParams({
+            rid: String(video.aid),
+            type: '2',
+            add_media_ids: String(favFolderId),
+            del_media_ids: '',
+            csrf: JCT,
+          }).toString(), {
+            headers: {
+              ...HEADERS,
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+          });
+
+          if (favRes.data.code === 0) {
+            tripleCount++;
+            log(`✅ 收藏成功: ${video.title}`);
+          } else if (favRes.data.code === 11010 || favRes.data.code === 11011) {
+            // 11010=已收藏 11011=收藏夹已满
+            tripleCount++;
+            log(`ℹ️ 收藏跳过(已收藏/已满): ${video.title}`);
+          } else {
+            log(`⚠️ 收藏失败: [${favRes.data.code}] ${favRes.data.message}`);
+          }
+        } catch (favErr) {
+          log(`⚠️ 收藏异常: ${favErr.message}`);
+        }
       }
 
       await sleep(randomInt(2000, 5000));
     }
 
     log(`📊 投币统计: 成功 ${coinCount}/${COIN_NUM}`);
+    if (favFolderId) {
+      log(`📊 三连统计: 投币+点赞 ${coinCount} 个，收藏 ${tripleCount} 个`);
+    }
   } catch (e) {
-    log(`❌ 投币异常: ${e.message}`);
+    log(`❌ 投币(三连)异常: ${e.message}`);
   }
 }
 
