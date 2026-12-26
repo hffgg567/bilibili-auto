@@ -370,10 +370,20 @@ async function shareVideo() {
  * 获取默认收藏夹 ID（用于三连中的"收藏"）
  */
 async function getFavFolderId() {
+  // 从 Cookie 中提取用户 mid（up_mid 参数需要）
+  const mid = DEDEUSERID || (COOKIE_STR.match(/DedeUserID=(\d+)/) || [])[1] || '';
+  const query = new URLSearchParams({ type: '2' });
+  if (mid) query.set('up_mid', mid);
+
   try {
-    const res = await api.get('https://api.bilibili.com/x/v3/fav/folder/created/list-all');
-    if (res.data.code === 0 && res.data.data && res.data.data.list && res.data.data.list.length > 0) {
-      return res.data.data.list[0].id;
+    const res = await api.get(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?${query.toString()}`);
+    if (res.data.code === 0 && res.data.data && Array.isArray(res.data.data.list) && res.data.data.list.length > 0) {
+      // 优先选择"默认收藏夹"，否则取第一个
+      const folders = res.data.data.list;
+      const folder = folders.find(f => f.title === '默认收藏夹') || folders[0];
+      const id = folder.id || folder.fid;
+      log(`📁 使用收藏夹: ${folder.title} (id=${id})`);
+      return String(id);
     }
     log(`⚠️ 获取收藏夹失败: code=${res.data.code}, message=${res.data.message || '未知'}`);
   } catch (e) {
@@ -443,19 +453,30 @@ async function coinAdd() {
 
       // 2) 收藏（三连的第三部分，需收藏夹 ID 与 bili_jct）
       if (favFolderId) {
+        const favParams = new URLSearchParams({
+          rid: String(video.aid),
+          type: '2',
+          add_media_ids: favFolderId,
+          platform: 'web',
+          eab_x: '1',
+          ramval: '1',
+          ga: '1',
+          gaia_source: 'web_normal',
+          csrf: JCT,
+        }).toString();
+        const favHeaders = {
+          ...HEADERS,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        };
+
+        let favRes = null;
         try {
-          const favRes = await api.post('https://api.bilibili.com/x/v3/fav/resource/deal', new URLSearchParams({
-            rid: String(video.aid),
-            type: '2',
-            add_media_ids: String(favFolderId),
-            del_media_ids: '',
-            csrf: JCT,
-          }).toString(), {
-            headers: {
-              ...HEADERS,
-              'Content-Type': 'application/x-www-form-urlencoded',
-            },
-          });
+          favRes = await api.post('https://api.bilibili.com/x/v3/fav/resource/deal', favParams, { headers: favHeaders });
+          // 备用接口回退：-400 时用旧版收藏接口再试一次
+          if (favRes.data.code === -400) {
+            log(`⚠️ 收藏主接口返回 -400，尝试备用接口...`);
+            favRes = await api.post('https://api.bilibili.com/medialist/gateway/coll/resource/deal', favParams, { headers: favHeaders });
+          }
 
           if (favRes.data.code === 0) {
             tripleCount++;
